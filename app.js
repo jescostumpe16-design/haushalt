@@ -27,7 +27,7 @@ const dim=ym=>{const[y,m]=ym.split('-').map(Number);return new Date(Date.UTC(y,m
 const recDate=(r,ym)=>ym+'-'+String(Math.min(r.day||1,dim(ym))).padStart(2,'0');
 const REC_EVERY={1:'monatlich',2:'alle 2 Monate',3:'alle 3 Monate',6:'alle 6 Monate',12:'alle 12 Monate'};
 function recNext(r){let ym=r.bookedThrough?ymAdd(r.bookedThrough,r.every||1):r.start;return recDate(r,ym)}
-const ROUTES=['einkauf','ausgaben','putzplan','pinnwand'];
+const ROUTES=['einkauf','ausgaben','putzplan','kueche','pinnwand'];
 const ICON_X='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const ICON_CHECK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
 
@@ -40,7 +40,7 @@ function centsToInput(c){return (c/100).toFixed(2).replace('.',',')}
 function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
 function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
 
-const S={phase:'loading',authMode:'login',email:null,db:null,meta:null,metaReady:false,shopping:[],expenses:[],chores:[],notes:[],recurring:[],expSub:lsGet('hh-sub')||'list',pinSub:lsGet('hh-pin')||'info',showDone:false,priv:[],privReady:false,privErr:null,privRec:[],privRecReady:false,privRecErr:null,mineMonth:null,mineFilter:lsGet('hh-minef')||'all',repMonth:null,me:lsGet('hh-me'),uid:null,ro:false,sample:null,img:null,slow:false,fail:null,ready:{},view:null};
+const S={kue:null,kueReady:false,kuePending:[],kueFotos:{},kueSub:lsGet('hh-kue')||'woche',phase:'loading',authMode:'login',email:null,db:null,meta:null,metaReady:false,shopping:[],expenses:[],chores:[],notes:[],recurring:[],expSub:lsGet('hh-sub')||'list',pinSub:lsGet('hh-pin')||'info',showDone:false,priv:[],privReady:false,privErr:null,privRec:[],privRecReady:false,privRecErr:null,mineMonth:null,mineFilter:lsGet('hh-minef')||'all',repMonth:null,me:lsGet('hh-me'),uid:null,ro:false,sample:null,img:null,slow:false,fail:null,ready:{},view:null};
 
 const members=()=>S.meta?.members||[];
 const mIdx=id=>Math.max(0,members().findIndex(m=>m.id===id));
@@ -79,7 +79,7 @@ function render(){
   const hasMeta=S.phase==='app'&&!!S.meta;
   $('.tabs').hidden=!hasMeta;
   if(hasMeta){$('#hh-name').textContent=S.meta.name||'Unser Haushalt';$('#hh-sub').textContent=members().map(m=>m.name).join(' & ')}
-  else{$('#hh-name').textContent='Unser Haushalt';$('#hh-sub').textContent='Einkauf, Ausgaben, Putzplan und Pinnwand'}
+  else{$('#hh-name').textContent='Unser Haushalt';$('#hh-sub').textContent='Einkauf, Ausgaben, Putzplan, Küche und Pinnwand'}
   // who am I
   if(hasMeta&&S.uid){const byUid=members().find(m=>m.uid===S.uid);if(byUid&&S.me!==byUid.id){S.me=byUid.id;lsSet('hh-me',S.me)}}
   if(S.me&&!members().some(m=>m.id===S.me))S.me=null;
@@ -90,7 +90,7 @@ function render(){
   show(S.view||location.hash.slice(1));
   if(!hasMeta)return;
   $('#rc-btn').hidden=!S.img;
-  renderShop();renderExpenses();renderSub();renderChores();renderPin();
+  renderShop();renderExpenses();renderSub();renderChores();renderPin();renderKueche();
 }
 
 function renderSub(){
@@ -256,7 +256,7 @@ function renderShop(){
   const d=$('#dot-shop');d.hidden=!open.length;d.textContent=open.length;
   const row=i=>`<li class="item ${i.done?'done':''}">
     <button class="check w" data-act="toggle" data-id="${i.id}" aria-label="${i.done?'Zurück auf die Liste':'Abhaken'}">${ICON_CHECK}</button>
-    <span class="name">${esc(i.name)}</span>
+    <span class="name">${esc(i.name)}${(()=>{const e=(S.kue?.shopping?.extras||[]).find(x=>x&&x.app===i.id);return e&&!i.done?`<span class="sub">${e.picnic?'Picnic: '+esc(e.picnic):'kommt in den Picnic-Einkauf'}</span>`:''})()}</span>
     ${i.qty?`<span class="chip">${esc(i.qty)}</span>`:''}
     ${i.by?av(i.by,true):''}
     <button class="iconbtn w" data-act="del-item" data-id="${i.id}" aria-label="Löschen">${ICON_X}</button></li>`;
@@ -267,7 +267,24 @@ function renderShop(){
     html=`<div class="card">${open.length?`<ul class="list">${open.map(row).join('')}</ul>`:`<div class="empty"><span>Alles im Wagen.</span></div>`}
     ${done.length?`<div class="cartbar"><span class="eyebrow">Im Wagen · ${done.length}</span><span class="row-actions w"><button class="btn ghost sm" data-act="clear-done">Entfernen</button><button class="btn lemon sm" data-act="finish">Abschließen & Ausgabe erfassen</button></span></div><ul class="list">${done.map(row).join('')}</ul>`:''}</div>`;
   }
-  $('#shop-list').innerHTML=loadingOr('shopping',html);
+  $('#shop-list').innerHTML=kueShopHtml()+loadingOr('shopping',html);
+}
+/* Einkauf: Artikel aus der Wochenküche (fürs Essen) – gleiche Liste, Picnic-Bestellung macht Jesco */
+function kueShopHtml(){
+  const k=S.kue;if(!k||!k.shopping)return'';
+  const rows=k.shopping.rows||[];if(!rows.length&&!k.bought)return'';
+  const ov=kueOverlay()||{check:{}};
+  const isOn=r=>r.id in ov.check?ov.check[r.id]:!!r.checked;
+  const open=rows.filter(r=>!isOn(r)),done=rows.filter(isOn);
+  const row=r=>{const on=isOn(r);return `<li class="item ${on?'done':''}">
+    <button class="check w" data-act="kue-check" data-id="${esc(r.id)}" data-v="${on?0:1}" aria-label="${on?'Zurück auf die Liste':'Abhaken'}">${ICON_CHECK}</button>
+    <span class="name">${esc(r.name)}${r.products?`<span class="sub">${esc(r.products)}</span>`:''}</span><span class="chip">${esc(r.qty)}</span></li>`};
+  const groups={};for(const r of open){const g=r.staple?'Grundvorrat':r.aisle||'Sonstiges';(groups[g]=groups[g]||[]).push(r)}
+  return `<div class="kshop-h"><span class="eyebrow">Fürs Essen · aus der Wochenküche</span><small class="num">${fmt.format(k.shopping.total||0)}${k.bought?' · bestellt':''}</small></div>
+  <div class="card" style="margin-bottom:14px">${open.length?Object.entries(groups).map(([g,rs])=>`<div class="cartbar" style="border-top:0;padding:10px 14px 4px"><span class="eyebrow">${esc(g)}</span></div><ul class="list">${rs.map(row).join('')}</ul>`).join(''):`<div class="empty"><span>${k.bought?'Bei Picnic bestellt.':'Alles abgehakt.'}</span></div>`}
+  ${done.length?`<div class="cartbar"><span class="eyebrow">Abgehakt · ${done.length}</span></div><ul class="list">${done.map(row).join('')}</ul>`:''}
+  <div class="cartbar" style="color:var(--muted);font-size:12px">Den Picnic-Warenkorb füllt Jesco aus der Wochenküche – eure eigenen Artikel unten kommen dabei mit.</div></div>
+  <div class="kshop-h"><span class="eyebrow">Eigene Artikel</span></div>`;
 }
 
 /* Who funded an expense. The joint account counts as paid by all members in equal parts,
@@ -381,6 +398,72 @@ function renderChores(){
       <span class="s"><span class="chip ${s.cls}">${s.label}</span><span>${everyLabel(c.every||7)}</span><span>· ${c.points||1} P.</span>${c.assignee?`<span>· dran: </span>${av(c.assignee,true)}<span>${esc(mName(c.assignee))}</span>`:''}</span>
     </button>
     <button class="btn sm primary w" data-act="chore-done" data-id="${c.id}">Erledigt</button></div></li>`).join('')}</ul></div>`;
+}
+
+/* ---------- Küche: Stand aus der Wochenküche (nur lesen) ----------
+   Die Wochenküche (in Jescos Claude) schreibt ihren Stand nach kueche/stand. Gekocht-Haken und
+   Vorratsänderungen landen als Auftrag in kuecheAenderungen; die Wochenküche übernimmt sie beim nächsten Öffnen.
+   Den Picnic-Warenkorb kann nur die Wochenküche füllen – von hier aus geht das bewusst nicht. */
+const KUE_SUBS=['woche','vorrat','rezepte'];
+function kueOverlay(){
+  const k=S.kue;if(!k)return null;
+  const p=S.kuePending.filter(c=>(c.at||0)>(k.updated||0)-60000);   // was die Wochenküche noch nicht übernommen hat
+  const cooked={},inv={},invdel=new Set(),check={};
+  for(const c of p.sort((a,b)=>(a.at||0)-(b.at||0))){if(c.type==='cooked')cooked[c.unit]=!!c.value;else if(c.type==='inv')inv[c.item]=c.qty;else if(c.type==='invdel')invdel.add(c.item);else if(c.type==='check')check[c.item]=!!c.value}
+  return{p,cooked,inv,invdel,check};
+}
+const fmtDay=s=>{const[y,m,d]=s.split('-');return `${+d}. ${MONTHS[+m-1]}`};
+const unitLbl=u=>u==='stk'?'Stk.':u;
+// Foto aus der Wochenküche, sonst die gezeichnete Illustration des Gerichts
+const kueImg=(id,svg)=>{const f=S.kueFotos[id];const src=f&&/^data:image\/jpeg;base64,/.test(f)?f:(svg&&/^data:image\/svg\+xml/.test(svg)?svg:'');return src?`<img class="kimg" src="${src}" alt="" loading="lazy">`:''};
+function renderKueche(){
+  if(!$('#kue-body'))return;
+  const sub=KUE_SUBS.includes(S.kueSub)?S.kueSub:'woche';
+  document.querySelectorAll('[data-kue]').forEach(b=>b.setAttribute('aria-selected',b.dataset.kue===sub?'true':'false'));
+  if(!S.kueReady){$('#kue-body').innerHTML=`<div class="card empty"><span>Lädt …</span></div>`;return}
+  const k=S.kue;
+  if(!k){$('#kue-body').innerHTML=`<div class="card empty"><strong>Noch nichts aus der Wochenküche</strong><span>Sobald Jesco die Wochenküche in Claude öffnet, erscheinen hier Wochenplan, Einkaufsliste, Vorrat und Rezepte.</span></div>`;return}
+  const ov=kueOverlay();
+  const when=new Date(k.updated);const stamp=`Stand: ${when.toLocaleDateString('de-DE',{weekday:'short',day:'numeric',month:'short'})}, ${when.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})}`;
+  const pend=ov.p.length?` · ${ov.p.length} Änderung${ov.p.length>1?'en':''} wartet auf die Wochenküche`:'';
+  let html='';
+  if(sub==='woche'){
+    const addon=(k.addons||[]);
+    const free=addon.filter(x=>x.day==null);
+    html=(free.length?`<div class="card pad" style="margin-bottom:10px"><span class="eyebrow">Zusätzlich diese Woche</span><div class="kchips" style="margin-top:6px">${free.map(x=>`<span class="chip acc">${esc(x.txt)}</span>`).join('')}</div></div>`:'')+
+      (k.days||[]).map(d=>{const extra=addon.filter(x=>x.day===d.d);if(!d.meals.length&&!extra.length)return'';
+      return `<div class="kday"><h3>${esc(d.name)} <span class="meta">${fmtDay(d.date)}</span></h3><div class="card">${extra.map(x=>`<div class="kmeal"><div class="body"><div class="ttl">${esc(x.txt)}</div><div class="sub">Zusätzlich</div></div></div>`).join('')}${d.meals.map(m=>{
+        const done=m.rest?false:(m.unit in ov.cooked?ov.cooked[m.unit]:m.cooked);
+        const sub=m.rest?`Rest vom ${esc(m.from)} – nur aufwärmen · ${m.persons} P.`:`${m.portions} ${m.portions===1?'Portion':'Portionen'} kochen${m.later&&m.later.length?' · davon '+esc(m.later.join(', ')):''} · ${m.time} min${m.cookit?' · Cookit':''}`;
+        return `<div class="kmeal ${m.rest?'rest':''} ${done?'done':''}">${m.rest?'':`<button class="check w" data-act="kue-cooked" data-id="${esc(m.unit)}" data-v="${done?0:1}" aria-label="${done?'Doch nicht gekocht':'Als gekocht markieren'}">${ICON_CHECK}</button>`}${kueImg(m.photo,m.svg)}
+          <div class="body"><div class="eyebrow">${esc(m.meal)}${m.rest?' · Rest':''}</div><div class="ttl">${esc(m.name)}</div><div class="sub">${sub}</div>
+          ${!m.rest&&m.ing&&m.ing.length?`<details><summary>Zutaten</summary><ul>${m.ing.map(i=>`<li>${esc(i)}</li>`).join('')}</ul></details>`:''}</div></div>`}).join('')}</div></div>`}).join('');
+    if(!html)html=`<div class="card empty"><span>Für diese Woche ist noch nichts geplant.</span></div>`;
+    html=`<p class="kinfo">Woche ab ${fmtDay(k.weekStart)} · ${stamp}${pend}</p>`+html;
+  }else if(sub==='vorrat'){
+    const items=(k.inventory||[]).filter(x=>!ov.invdel.has(x.id));
+    const td=today();
+    html=`<p class="kinfo">Mengen änderst du direkt im Feld. Die Wochenküche übernimmt das beim nächsten Öffnen. ${stamp}${pend}</p>`+
+      (items.length?`<div class="card">${items.map(x=>{const q=x.id in ov.inv?ov.inv[x.id]:x.qty;const days=x.expiry?dayNum(x.expiry)-dayNum(td):null;
+        const exp=x.expiry?(days<0?`<span class="chip bad">abgelaufen</span>`:days<=2?`<span class="chip warn">bis ${fmtDay(x.expiry)}</span>`:`<span class="sub">haltbar bis ${fmtDay(x.expiry)}</span>`):'';
+        return `<div class="kinv"><span class="name">${esc(x.name)}${exp.startsWith('<span class="sub"')?exp:exp?`<span class="sub">${exp}</span>`:''}</span>
+          <input class="inp qty num" type="number" inputmode="decimal" min="0" step="any" value="${q}" data-kinv="${esc(x.id)}" aria-label="Menge ${esc(x.name)} in ${unitLbl(x.unit)}"><span class="chip">${unitLbl(x.unit)}</span>
+          <button class="iconbtn w" data-act="kue-invdel" data-id="${esc(x.id)}" aria-label="${esc(x.name)} aus dem Vorrat löschen">${ICON_X}</button></div>`}).join('')}</div>`:`<div class="card empty"><span>Der Vorrat ist leer.</span></div>`);
+  }else{
+    const rs=k.recipes||[];
+    html=`<p class="kinfo">${rs.length} Rezepte · neue Rezepte legt Jesco in der Wochenküche an. ${stamp}</p>`+
+      (rs.length?`<div class="card">${rs.map(r=>`<details class="krec"><summary>${kueImg(r.id,r.svg)}<span class="ttl"><b>${esc(r.name)}</b><span class="sub" style="color:var(--muted);font-size:12px">${esc(r.type)}</span></span><span class="chip">${r.time} min</span></summary>
+        <div class="kchips"><span class="chip acc">${esc(r.type)}</span>${r.veg?'<span class="chip ok">vegetarisch</span>':''}<span class="chip">${esc(r.portions)} Port.</span>${r.cookit?'<span class="chip">Cookit</span>':''}</div>
+        <ul>${(r.ing||[]).map(i=>`<li>${esc(i)} <span style="opacity:.7">pro Portion</span></li>`).join('')}</ul></details>`).join('')}</div>`:`<div class="card empty"><span>Noch keine Rezepte.</span></div>`);
+  }
+  $('#kue-body').innerHTML=html;
+}
+function kueChange(c){
+  if(!S.hid){toast('Keine Verbindung zum gemeinsamen Speicher.');return}
+  const r=doc(collection(fs,'households',S.hid,'kuecheAenderungen'));
+  const data={...c,by:String(S.email||'').toLowerCase(),at:Date.now()};
+  S.kuePending.push({...data,id:r.id});renderKueche();
+  setDoc(r,data).catch(e=>{S.kuePending=S.kuePending.filter(x=>x.id!==r.id);renderKueche();failWrite(e)});
 }
 
 /* Pinnwand: Infos (as before) and one-off Aufgaben. Tasks live in the same "notes"
@@ -873,13 +956,22 @@ async function iAm(id){
 const armed=new Map();
 function confirmTwice(btn,label){if(armed.get(btn)){armed.delete(btn);return true}armed.set(btn,1);const old=btn.innerHTML;btn.textContent=label||'Wirklich löschen?';setTimeout(()=>{if(armed.get(btn)){armed.delete(btn);btn.innerHTML=old}},3000);return false}
 
+document.addEventListener('change',ev=>{
+  const t=ev.target;if(!t.dataset||t.dataset.kinv===undefined)return;
+  const q=Number(String(t.value).replace(',','.'));if(!Number.isFinite(q)||q<0){toast('Bitte eine Zahl eingeben.');return}
+  kueChange({type:'inv',item:t.dataset.kinv,qty:q});toast('Menge geändert');
+});
 document.addEventListener('click',async ev=>{
   const tab=ev.target.closest('[data-tab]');if(tab){location.hash=tab.dataset.tab;show(tab.dataset.tab);return}
   const sb=ev.target.closest('[data-sub]');if(sb){S.expSub=sb.dataset.sub;lsSet('hh-sub',S.expSub);renderSub();return}
   const mb=ev.target.closest('[data-mine]');if(mb){S.mineFilter=mb.dataset.mine;lsSet('hh-minef',S.mineFilter);renderMine();return}
   const pb=ev.target.closest('[data-pin]');if(pb){S.pinSub=pb.dataset.pin;lsSet('hh-pin',S.pinSub);renderPin();return}
+  const kb=ev.target.closest('[data-kue]');if(kb){S.kueSub=kb.dataset.kue;lsSet('hh-kue',S.kueSub);renderKueche();return}
   const b=ev.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,id=b.dataset.id;
   switch(a){
+    case 'kue-cooked':kueChange({type:'cooked',unit:id,value:b.dataset.v==='1'});toast(b.dataset.v==='1'?'Als gekocht markiert':'Haken entfernt');break;
+    case 'kue-check':kueChange({type:'check',item:id,value:b.dataset.v==='1'});break;
+    case 'kue-invdel':if(confirmTwice(b,'Löschen?'))kueChange({type:'invdel',item:id});break;
     case 'rep-prev':S.repMonth=ymAdd(S.repMonth||today().slice(0,7),-1);renderReport();break;
     case 'rep-next':{const n=ymAdd(S.repMonth||today().slice(0,7),1);if(n<=today().slice(0,7)){S.repMonth=n;renderReport()}break}
     case 'mine-edit':{const e=S.priv.find(x=>x.id===id);if(!e)break;if(e.items?.length)receiptSheet(e,true);else expenseSheet(e,null,false,true);break}
@@ -980,7 +1072,7 @@ function makeDb(hid){
 
 function stopHousehold(){
   unsubs.forEach(u=>{try{u()}catch(e){}});unsubs=[];
-  Object.assign(S,{db:null,meta:null,metaReady:false,shopping:[],expenses:[],chores:[],notes:[],recurring:[],ready:{},slow:false,fail:null,priv:[],privReady:false,privErr:null,privRec:[],privRecReady:false,privRecErr:null});
+  Object.assign(S,{kue:null,kueReady:false,kuePending:[],kueFotos:{},db:null,meta:null,metaReady:false,shopping:[],expenses:[],chores:[],notes:[],recurring:[],ready:{},slow:false,fail:null,priv:[],privReady:false,privErr:null,privRec:[],privRecReady:false,privRecErr:null});
 }
 /* Private entries live outside the household: users/{uid}/expenses and users/{uid}/recurring */
 function startPrivate(){
@@ -1003,7 +1095,7 @@ function privWrite(coll,id,data){
 }
 function startHousehold(hid){
   stopHousehold();S.phase='app';
-  const db=makeDb(hid);S.db=db;
+  const db=makeDb(hid);S.db=db;S.hid=hid;
   const timer=setTimeout(()=>{S.slow=true;render()},10000);
   const forget=()=>{clearTimeout(timer);lsSet('hh-id','');stopHousehold();findHousehold()};
   const onErr=e=>{if(e?.code==='permission-denied'){forget();return}clearTimeout(timer);S.fail='Die Daten konnten nicht geladen werden. Schließe die App und öffne sie neu.';render()};
@@ -1013,6 +1105,14 @@ function startHousehold(hid){
   for(const k of ['shopping','expenses','chores','notes','recurring'])unsubs.push(db.collection(k).onSnapshot(s=>{
     S[k]=s.docs.map(d=>({id:d.id,...d.data()}));S.ready[k]=true;render();
     if((k==='recurring'||k==='expenses')&&!s.metadata.fromCache)bookRecurring()},onErr));
+  // Küche: Stand der Wochenküche und noch nicht übernommene Änderungen
+  unsubs.push(onSnapshot(doc(fs,'households',hid,'kueche','stand'),s=>{
+    try{S.kue=s.exists()?JSON.parse(s.data().json||'null'):null}catch(e){S.kue=null}S.kueReady=true;renderKueche();renderShop()},
+    e=>{S.kueReady=true;S.kue=null;renderKueche()}));
+  unsubs.push(onSnapshot(collection(fs,'households',hid,'kuecheFotos'),s=>{
+    const f={};s.docs.forEach(d=>f[d.id]=d.data().data);S.kueFotos=f;renderKueche();renderShop()},()=>{}));
+  unsubs.push(onSnapshot(collection(fs,'households',hid,'kuecheAenderungen'),s=>{
+    S.kuePending=s.docs.map(d=>({id:d.id,...d.data()}));renderKueche();renderShop()},()=>{}));
   startPrivate();
   render();
 }
