@@ -46,8 +46,8 @@ service cloud.firestore {
       match /kuecheAenderungen/{id} {
         allow read, delete: if isMember(hid);
         allow create: if isMember(hid)
-          && request.resource.data.type in ['cooked', 'inv', 'invdel', 'check', 'plan', 'wish', 'recipe']
-          && request.resource.data.keys().hasOnly(['type', 'unit', 'value', 'item', 'qty', 'by', 'at', 'plan', 'recipe', 'photo'])
+          && request.resource.data.type in ['cooked', 'inv', 'invdel', 'invadd', 'check', 'plan', 'wish', 'recipe', 'import']
+          && request.resource.data.keys().hasOnly(['type', 'unit', 'value', 'item', 'qty', 'by', 'at', 'plan', 'recipe', 'photo', 'photos', 'text', 'name', 'expiry'])
           && request.resource.data.by == myEmail();
       }
 
