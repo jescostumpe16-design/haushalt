@@ -1,0 +1,4 @@
+mcp==2.3.0
+python-picnic-api2==2.0.1
+uvicorn==0.54.0
+cryptography==44.0.2
