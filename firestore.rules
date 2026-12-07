@@ -56,5 +56,13 @@ service cloud.firestore {
           && isMember(hid);
       }
     }
+
+    // Private Einträge („Nur ich“): liegen außerhalb des Haushalts unter users/{uid}/…
+    // Nur die angemeldete Person selbst darf ihre eigenen Einträge lesen und schreiben.
+    match /users/{uid}/{list}/{item} {
+      allow read, write: if verified()
+        && request.auth.uid == uid
+        && list in ['expenses', 'recurring'];
+    }
   }
 }
